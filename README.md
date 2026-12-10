@@ -1,37 +1,84 @@
 # Radxa Cubie A5E – Platform Notes & Findings
 
-This document captures real-world findings from hands-on evaluation of the **Radxa Cubie A5E (Allwinner A523 / sun55i)** using both the **Radxa vendor OS** and **Armbian (community nightly)**.
+This document captures real-world findings from hands-on evaluation of the
+**Radxa Cubie A5E (Allwinner A523 / A527 / sun55i)** using both the **Radxa
+vendor OS** and **Armbian**.
 
-These notes exist to document **actual subsystem behavior**, limitations, and architectural tradeoffs — not marketing claims.  This is just a set of my own notes for later reference.
+These notes document **actual subsystem behavior**, limitations, and
+architectural tradeoffs — not marketing claims.
+
+**Last updated:** 2026-12-10
 
 ---
 
-## TL;DR (Executive Summary)
+## TL;DR (Current)
 
-- **Radxa OS**: Hardware mostly “works”, but the OS is fragile, noisy, and not trustworthy.
-- **Armbian**: Clean, stable, and correct — but **missing PCIe, NVMe, CSI, and secondary Ethernet** due to upstream enablement gaps.
-- **Wi-Fi works** because it is **SDIO-based**, not PCIe.
-- **CSI camera support is completely absent in Armbian** (not broken — not implemented).
-- **NVMe works only on Radxa OS**, via vendor BSP hacks.
-- **Best use today**: A5E as a **network / controller appliance**, not a camera or storage node.
-- **Camera + NVMe projects should use Rock5-class or NIO boards instead**.
+- **Intended role now:** dual-NIC **network appliance** (DNS / monitoring /
+  LAN services), not a camera or storage node. Candidate successor for
+  single-NIC `netpi-01` (Pi 4) under [project-netpi](https://github.com/kaerka/project-netpi).
+- **Radxa OS:** still a vendor BSP survival stack — use only if something
+  critical is missing elsewhere.
+- **Armbian (2026):** the earlier “missing eth1 / PCIe / NVMe” picture is
+  **stale**. Community builds and forum reports (early 2026) claim **both
+  Gigabit NICs + NVMe** working; mainline DTS enables the second GMAC.
+  **Re-flash and re-verify on this board before trusting that.**
+- **CSI:** still treat as **not available on clean Armbian** unless re-proven.
+  Camera work stays on Rock5 / NIO-class boards.
+- **Storage for this bring-up:** skip M.2 2230 NVMe (only one drive, in use
+  elsewhere; replacements expensive). Boot/root on a **512 GB Samsung EVO Plus**
+  microSD. Consumer card, not High Endurance — keep writes lean (volatile
+  journald, zram, capped Docker logs); USB SSD later if the stack gets heavy.
+- **Yocto / ArgusOS:** not the first path. `meta-sunxi` has `sun55i.inc` and a
+  sibling machine (`orange-pi-4a`, T527). Mainline has
+  `sun55i-a527-cubie-a5e.dts` + U-Boot `radxa-a5e_defconfig`. Worth revisiting
+  after Armbian proves dual-NIC appliance duty — not for initial bring-up.
+
+### Historical TL;DR (2025-12 evaluation — superseded in places)
+
+At first evaluation, Armbian was clean but incomplete (no PCIe/NVMe, no CSI,
+secondary Ethernet missing / deferred). Radxa OS had NVMe + CSI via BSP but
+was fragile. That led to parking the board as “controller / maybe network.”
+Upstream and Armbian moved; the network path is now the active plan.
 
 ---
 
 ## Hardware Overview
 
-- **SoC**: Allwinner A523 (sun55i)
-- **CPU**: ARM Cortex-A55
-- **Memory**: 4 GB
-- **Storage**:
-  - microSD (boot/root)
-  - M.2 2230 NVMe (PCIe, limited support)
-- **Networking**:
-  - 1× Gigabit Ethernet (working)
-  - 1× secondary Ethernet (DT-dependent)
-  - Onboard Wi-Fi (AIC, SDIO)
-- **Camera**:
-  - MIPI CSI (4-lane on paper)
+- **SoC:** Allwinner A523 die / A527 package (sun55i)
+- **CPU:** 8× ARM Cortex-A55
+- **Memory:** 4 GB
+- **Storage:**
+  - microSD (boot/root) — **in use for current plan**
+  - M.2 2230 NVMe (PCIe Gen2 x1, combo-PHY shared with USB3) — **skipped for now**
+- **Networking:**
+  - 2× Gigabit Ethernet (Maxio MAE0621A PHYs; one port supports PoE HAT/header)
+  - Onboard Wi-Fi 6 (AIC8800, **SDIO**, not PCIe)
+- **Camera:** MIPI CSI (4-lane on paper)
+- **Power:** USB-C 5 V (no PD); low idle vs Jetson-class boards
+- **Console:** serial @ 115200 8N1 (different UART story than other Radxa boards)
+
+---
+
+## Current plan (network appliance)
+
+| Item | Choice |
+|---|---|
+| Role | Dual-homed LAN DNS / visibility / future monitoring stack |
+| Related project | [project-netpi](https://github.com/kaerka/project-netpi) (Ansible + Docker; TelltaleDNS live on Pi 4) |
+| OS (first pass) | Current Armbian **minimal/server** for Cubie A5E — verify both NICs |
+| Storage | 512 GB Samsung EVO Plus microSD (ex-Steam Deck); no 2230 NVMe |
+| Later OS option | Yocto via meta-sunxi + A5E machine (clone path from Orange Pi 4A) |
+| Not doing | ArgusOS on A5E as first step; CSI camera role on this board |
+
+### Bring-up checklist (to fill in after flash)
+
+- [ ] Armbian image name / date / branch (`current` vs `edge`)
+- [ ] Both NICs present (`ip -br link`, both get carrier)
+- [ ] PoE port behavior (if HAT installed)
+- [ ] Wi-Fi still works (SDIO AIC8800)
+- [ ] Docker CE + Compose install cleanly
+- [ ] `lspci` / NVMe (optional; expected unused without drive)
+- [ ] Power / thermal under DNS + light Docker load
 
 ---
 
@@ -39,7 +86,7 @@ These notes exist to document **actual subsystem behavior**, limitations, and ar
 
 ### 1. Radxa OS (Vendor Image)
 
-**Status**: Functional but deeply flawed.
+**Status:** Functional but deeply flawed. Unchanged conclusion.
 
 #### What works
 - PCIe link trains
@@ -63,71 +110,84 @@ These notes exist to document **actual subsystem behavior**, limitations, and ar
 - General feeling: *boots because errors are ignored*
 
 #### Summary
-> Radxa OS is a **vendor BSP survival stack**, not a maintainable Linux system.  
-> It is acceptable only when hardware enablement (NVMe, CSI) is required and correctness is secondary.
+> Radxa OS is a **vendor BSP survival stack**, not a maintainable Linux system.
+> Acceptable only when hardware enablement (legacy CSI, etc.) is required and
+> correctness is secondary.
 
 ---
 
-### 2. Armbian (Community Nightly, Debian Trixie)
+### 2. Armbian (Community / Debian Trixie)
 
-**Status**: Clean, stable, correct — but incomplete.
+**Status (2025-12):** Clean, stable, correct — but incomplete (eth1 / PCIe / CSI).  
+**Status (2026-12):** Upstream + Armbian enablement advanced; **re-test required**.
 
-Example:
-```
-CPU:   Allwinner A523 (SUN55I)
-Model: Radxa Cubie A5E
-DRAM:  4 GiB
-sunxi_set_gate: (CLK#35) unhandled
-Core:  77 devices, 22 uclasses, devicetree: separate
-WDT:   Not starting watchdog@2050000
-MMC:   mmc@4020000: 0
-Loading Environment from FAT... Unable to read "uboot.env" from mmc0:1...
-In:    serial@2500000
-Out:   serial@2500000
-Err:   serial@2500000
-Net:   eth0: ethernet@4500000
-starting USB...
-sun4i_usb_phy phy@4100400: External vbus detected, not enabling our own vbus
-USB EHCI 1.00
-USB OHCI 1.0
-USB EHCI 1.00
-USB OHCI 1.0
-Bus usb@4101000: 1 USB Device(s) found
-Bus usb@4101400: 1 USB Device(s) found
-Welcome to Armbian_community!
-```
-
-#### What works
+#### What worked in 2025-12
 - Clean SPL → TF-A → U-Boot → kernel boot chain
 - Stable serial console (115200 8N1)
 - SSH
 - systemd behaves correctly
 - `/etc/fstab` honored
 - USB works
-- Ethernet (primary) works
+- Ethernet (**primary**) works
 - Wi-Fi works (SDIO)
 
-#### What does NOT work (by design)
-- **PCIe Root Complex (sun55i)** not enabled
-  - `lspci` empty
-  - No PCIe controller driver bound
-  - No NVMe possible
-- **NVMe absent**
-- **CSI / MIPI camera stack absent**
-  - No `/dev/media*`
-  - No CSI platform devices
-  - No libcamera graph
-- **Secondary Ethernet not present**
-- No sun55i PCIe or CSI DT overlays
+Example from that bring-up:
 
-#### Why this is expected
-- sun55i (A523) is very new upstream
-- Armbian avoids shipping BSP-only hacks
-- PCIe + CSI require significant kernel + DT work
-- Armbian prefers correctness over partial enablement
+```
+CPU:   Allwinner A523 (SUN55I)
+Model: Radxa Cubie A5E
+DRAM:  4 GiB
+...
+Net:   eth0: ethernet@4500000
+Welcome to Armbian_community!
+```
+
+#### What was missing then (and may no longer be)
+
+| Subsystem | 2025-12 Armbian | 2026 notes |
+|---|---|---|
+| Secondary Ethernet (GMAC200) | Absent / deferred probe | Mainline DTS enable landed; Armbian users report both NICs OK — **verify on this board** |
+| PCIe / NVMe | No RC / empty `lspci` | Armbian PRs + forum reports claim NVMe works on edge/current — **verify if/when a 2230 is available** |
+| CSI / MIPI | Not implemented | Still assume absent on clean Armbian unless proven |
+| Wi-Fi (SDIO AIC8800) | Worked | Still vendorish driver; fine for control plane |
+
+#### Combo PHY note
+PCIe/NVMe and USB3 share one combo PHY. Armbian boot logic can prefer NVMe and
+only enable USB3 when no NVMe is present; `combophy_mode=usb3` in
+`armbianEnv.txt` forces USB3. With **no NVMe installed**, expect USB3 mode.
 
 #### Summary
-> Armbian is *honest Linux*: stable, predictable, minimal — but missing major subsystems due to upstream gaps.
+> Prefer Armbian for any long-lived A5E appliance. Do not trust 2025 “no eth1”
+> notes without a fresh image test.
+
+---
+
+## Storage notes (microSD vs NVMe)
+
+- **2230 NVMe:** capable in theory; skipped for this build (drive scarcity / cost).
+- **512 GB Samsung EVO Plus (red):** consumer card (ex–Steam Deck game offload).
+  Larger capacity helps wear leveling vs a small card; **U3/V30 is a speed
+  class, not endurance**. Fine for lean Docker DNS; not a substitute for
+  High Endurance / USB SSD if write-heavy stacks (Prometheus, ntopng, etc.)
+  land on the same media.
+- Keep SD writes low: volatile journald, zram (not disk swap), Docker
+  `local` log driver with size caps (same posture as `project-netpi`).
+
+---
+
+## Yocto / meta-sunxi (future option)
+
+Not blank slate, not turnkey either:
+
+- Mainline: `sun55i-a527-cubie-a5e.dts`, U-Boot `radxa-a5e_defconfig`
+- [meta-sunxi](https://github.com/linux-sunxi/meta-sunxi): `sun55i.inc`,
+  machine **`orange-pi-4a`** (T527, same die family) as a clone starting point
+- **ArgusOS** ([project-argus](https://github.com/kaerka/project-argus)) targets
+  NIO / Q6A / VisionFive 2 — **not** A5E; do not force A5E into Argus for this
+  network role
+
+Reasonable sequence: Armbian appliance → optional thin Yocto machine later if
+a locked image is worth the build cost.
 
 ---
 
@@ -135,39 +195,27 @@ Welcome to Armbian_community!
 
 Wi-Fi on the A5E is **NOT PCIe-based**.
 
-- **Chipset**: AIC Semiconductor AIC8800 series
-- **Bus**: **SDIO** (Wi-Fi) + UART (Bluetooth)
-- **Driver**: `aicbsp` (vendor BSP)
-- **SDIO clock**: 150 MHz
-- **Expected throughput**: ~200–300 Mbps (realistic)
+- **Chipset:** AIC Semiconductor AIC8800 series
+- **Bus:** **SDIO** (Wi-Fi) + UART (Bluetooth)
+- **Driver:** vendor `aicbsp` / Armbian `radxa-aic8800` extension
+- **SDIO clock:** ~150 MHz
+- **Expected throughput:** ~200–300 Mbps (realistic)
 
-Example dmesg (with armbian):
+Example dmesg (Armbian, 2025-12):
+
 ```
 root@radxa-cubie-a5e:~# dmesg | grep -i sdio
 [    1.931740] sdiohal:sdiohal_parse_dt adma_tx:1, adma_rx:1, pwrseq:0, irq type:data, gpio_num:0, blksize:840
 [    1.934701] sdiohal:sdiohal_init ok
 [    1.973935] mmc1: new high speed SDIO card at address 390b
 [    7.942718] aicbsp: aicbsp_sdio_probe:1 vid:0xC8A1  did:0x0082
-[    7.943084] aicbsp: aicbsp_sdio_probe:2 vid:0xC8A1  did:0x0182
-[    7.943104] aicbsp: aicbsp_sdio_probe after replace:1
-[    7.943115] aicbsp: aicbsp_get_feature, set FEATURE_SDIO_CLOCK 150 MHz
-[    7.943124] aicbsp: aicwf_sdio_reg_init
-[    7.947160] rwnx_load_firmware :firmware path = /lib/firmware/aic8800_fw/SDIO/aic8800D80/fw_patch_table_8800d80_u02.bin
-[    8.027713] rwnx_load_firmware :firmware path = /lib/firmware/aic8800_fw/SDIO/aic8800D80/fw_adid_8800d80_u02.bin
-[    8.029535] rwnx_load_firmware :firmware path = /lib/firmware/aic8800_fw/SDIO/aic8800D80/fw_patch_8800d80_u02.bin
-[    8.054475] rwnx_load_firmware :firmware path = /lib/firmware/aic8800_fw/SDIO/aic8800D80/fw_patch_8800d80_u02_ext0.bin
-[    8.168914] rwnx_load_firmware :firmware path = /lib/firmware/aic8800_fw/SDIO/aic8800D80/fmacfw_8800d80_u02.bin
-[    8.374062] aicbsp: sdio_err:<aicwf_sdio_bus_pwrctl,1404>: bus down
-[    8.438127] aicbsp: aicbsp_get_feature, set FEATURE_SDIO_CLOCK 150 MHz
-[    8.438140] aicsdio: aicwf_sdio_reg_init
-[    8.444484] aicbsp: aicbsp_get_feature, set FEATURE_SDIO_CLOCK 150 MHz
-root@radxa-cubie-a5e:~#
+...
 ```
+
 ### Implications
-- Wi-Fi works even with PCIe completely disabled
-- Performance is lower than PCIe-based Wi-Fi
-- Vendor driver, not upstream
-- Acceptable for control traffic, not for high-bandwidth streaming
+- Wi-Fi works even with PCIe completely disabled / unused
+- Performance is lower than PCIe Wi-Fi
+- Acceptable for control traffic, not high-bandwidth streaming
 
 ---
 
@@ -175,176 +223,84 @@ root@radxa-cubie-a5e:~#
 
 ### Radxa OS
 - CSI works via Allwinner BSP
-- Vendor camera stack
-- Not upstream-compatible
-- Not libcamera-friendly
+- Vendor camera stack; not upstream / libcamera-friendly
 
 ### Armbian
-- **CSI does not exist**
-- No CSI controller registered
-- No media graph
-- No sensor binding
-- This is a **hard stop** for MIPI camera work today
+- Treat CSI as **absent** until re-proven
+- This remains a **hard stop** for MIPI camera projects on a clean image
 
-Example:
-```
-root@radxa-cubie-a5e:~# dmesg |egrep -i 'csi|enc|video'
-[    0.000665] Calibrating delay loop (skipped), value calculated using timer frequency.. 48.00 BogoMIPS (lpj=96000)
-[    0.012030] CPU features: detected: Data cache clean to the PoU not required for I/D coherence
-[    0.035197] /soc/clock-controller@2001000: Fixed dependency cycle(s) with /soc/rtc@7090000
-[    0.035266] /soc/interrupt-controller@3400000: Fixed dependency cycle(s) with /soc/interrupt-controller@3400000
-[    0.035525] /soc/clock-controller@7010000: Fixed dependency cycle(s) with /soc/clock-controller@2001000
-[    0.035546] /soc/clock-controller@7010000: Fixed dependency cycle(s) with /soc/rtc@7090000
-[    0.035643] /soc/rtc@7090000: Fixed dependency cycle(s) with /soc/clock-controller@7010000
-[    0.036360] /soc/clock-controller@2001000: Fixed dependency cycle(s) with /soc/rtc@7090000
-[    0.040432] /soc/clock-controller@7010000: Fixed dependency cycle(s) with /soc/clock-controller@2001000
-[    0.040528] /soc/clock-controller@7010000: Fixed dependency cycle(s) with /soc/rtc@7090000
-[    0.041317] /soc/i2c@7081400: Fixed dependency cycle(s) with /soc/pinctrl@7022000/r-i2c-pins
-[    0.041662] /soc/clock-controller@7010000: Fixed dependency cycle(s) with /soc/rtc@7090000
-[    0.041821] /soc/clock-controller@2001000: Fixed dependency cycle(s) with /soc/rtc@7090000
-[    0.041974] /soc/rtc@7090000: Fixed dependency cycle(s) with /soc/clock-controller@7010000
-[    0.658874] SCSI subsystem initialized
-[    0.659607] videodev: Linux video capture interface: v2.00
-[    0.841574] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 242)
-[    0.878103] usbcore: registered new interface driver uvcvideo
-[    1.638670] Key type encrypted registered
-[    5.126735] systemd[1]: systemd 257.9-1~deb13u1 running in system mode (+PAM +AUDIT +SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK +BTF -XKBCOMMON -UTMP +SYSVINIT +LIBARCHIVE)
-[    6.678919] systemd[1]: Listening on systemd-creds.socket - Credential Encryption/Decryption.
-[   25.567821] sun55i-gmac200 4510000.ethernet: deferred probe timeout, ignoring dependency
-[   25.569114] panfrost 1800000.gpu: deferred probe timeout, ignoring dependency
-root@radxa-cubie-a5e:~#
-```
+Camera + storage roles → Rock5 / NIO, not A5E.
 
 ---
 
 ## NVMe / PCIe Status
 
-### Radxa OS
-- PCIe RC enabled via BSP
-- NVMe works
-- Link instability and retries observed
-- Not upstreamable
+### Radxa OS (2025)
+- PCIe RC enabled via BSP; NVMe works with link flakiness
+- Not upstreamable as-is
 
 ### Armbian
-- PCI core enabled
-- **No sun55i PCIe Root Complex driver**
-- No platform device
-- No DT node
-- NVMe cannot work without upstream PCIe RC support
-
-Reference:
-- Armbian forum: NVMe on A5E not supported (still accurate)
-
-Example:
-```
-root@radxa-cubie-a5e:~# lsblk
-NAME        MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
-mmcblk0     179:0    0 14.9G  0 disk
-├─mmcblk0p1 179:1    0  512M  0 part /boot
-└─mmcblk0p2 179:2    0 14.2G  0 part /var/log.hdd
-                                     /
-zram0       254:0    0  1.9G  0 disk [SWAP]
-zram1       254:1    0   50M  0 disk /var/log
-zram2       254:2    0    0B  0 disk
-root@radxa-cubie-a5e:~# df -h
-Filesystem      Size  Used Avail Use% Mounted on
-udev            1.9G     0  1.9G   0% /dev
-tmpfs           393M  5.6M  387M   2% /run
-/dev/mmcblk0p2   14G  1.6G   13G  11% /
-tmpfs           2.0G     0  2.0G   0% /dev/shm
-tmpfs           5.0M     0  5.0M   0% /run/lock
-tmpfs           1.0M     0  1.0M   0% /run/credentials/systemd-resolved.service
-tmpfs           1.0M     0  1.0M   0% /run/credentials/systemd-networkd.service
-tmpfs           2.0G  4.0K  2.0G   1% /tmp
-/dev/mmcblk0p1  511M   65M  447M  13% /boot
-/dev/zram1       47M  1.2M   43M   3% /var/log
-tmpfs           1.0M     0  1.0M   0% /run/credentials/systemd-journald.service
-tmpfs           1.0M     0  1.0M   0% /run/credentials/getty@tty1.service
-tmpfs           393M  4.0K  393M   1% /run/user/1000
-tmpfs           1.0M     0  1.0M   0% /run/credentials/serial-getty@ttyS0.service
-tmpfs           393M  4.0K  393M   1% /run/user/0
-root@radxa-cubie-a5e:~# lspci
-root@radxa-cubie-a5e:~#
-root@radxa-cubie-a5e:~#
-root@radxa-cubie-a5e:~# dmesg |egrep -i 'sunxi|pcie'
-[    0.879258] sunxi-wdt 2050000.watchdog: Watchdog enabled (timeout=16 sec, nowayout=0)
-[    1.657238] sun55i-a523-r-pinctrl 7022000.pinctrl: initialized sunXi PIO driver
-[    1.696671] sun55i-a523-pinctrl 2000000.pinctrl: initialized sunXi PIO driver
-[    1.928641] sunxi-mmc 4020000.mmc: Got CD GPIO
-[    1.954085] sunxi-mmc 4021000.mmc: initialized, max. request size: 2048 KB, uses new timings mode
-[    1.954434] sunxi-mmc 4020000.mmc: initialized, max. request size: 2048 KB, uses new timings mode
-root@radxa-cubie-a5e:~#
-```
+- **2025-12:** no usable sun55i PCIe RC on the image tested (`lspci` empty)
+- **2026:** Armbian has landed / iterated PCIe + combo PHY support for A523;
+  community reports NVMe OK — **re-test when a 2230 is available**
+- This appliance plan does **not** depend on NVMe
 
 ---
+
 ## Power Usage
-Measured Peak Power (desktop booted, wifi only, no ethernet):
-- Peak:
-1.228 A @ 5.143 V
-≈ 6.32 W peak
 
-- Idle:
-0.567 A @ 5.132 V
-≈ 2.91 W idle
+Measured (desktop booted, Wi-Fi only, no Ethernet) — 2025-12:
 
-> Significantly lower than Jetson Nano under comparable control workloads
-> Makes board attractive for low-power GPIO-centric roles
+- Peak: 1.228 A @ 5.143 V ≈ **6.32 W**
+- Idle: 0.567 A @ 5.132 V ≈ **2.91 W**
+
+> Attractive for always-on network / GPIO roles vs Jetson-class boards.
 
 ---
 
 ## Practical Conclusions
 
-### What this board is good for (today)
-- Network / controller appliance
-- SSH / orchestration node (k3s, control plane)
-- Spectra display controller
-- Experimentation with:
-  - kernel builds
-  - DT work
-  - Armbian contributions
+### Good for (today’s plan)
+- Dual-NIC network appliance (DNS visibility, LAN services)
+- Low-power always-on controller
+- Armbian (and later optional Yocto) experimentation on sun55i
 
-### What this board is NOT good for (today)
-- CSI / MIPI camera projects (on Armbian)
-- NVMe-heavy workloads (on Armbian)
+### Not good for (still)
+- CSI / MIPI camera projects on clean Armbian
+- Depending on scarce/expensive 2230 NVMe
 - High-performance Wi-Fi
-- Storage + camera combined roles
+- Dropping ArgusAI workloads onto this board “because Yocto”
 
 ---
 
 ## Recommended Architecture
 
-- **Use A5E**:
-  - As a controller
-  - Possibly with Radxa OS if NVMe is required
-  - Treat OS as *appliance firmware*
-- **Use Rock5 / NIO boards**:
-  - For CSI cameras
-  - For NVMe storage
-  - For upstream-friendly work
-- **Standardize on Armbian everywhere possible**
-- Accept Radxa OS only where hardware enablement forces it
+- **A5E:** network / dual-Ethernet appliance on Armbian; microSD for now
+- **Pi 4 (`netpi-01`):** keep as current TelltaleDNS host until A5E is proven,
+  then optional warm standby
+- **Rock5 / NIO:** cameras, heavier storage, Argus AI path
+- **Standardize on Armbian** for A5E appliance duty; Radxa OS only as a last
+  resort enablement check
 
 ---
 
 ## Final Verdict
 
-> The Radxa Cubie A5E is not a bad board — but it is an **early-upstream board**.
-> I've hit a nearly impossible wall with this A5E... one I could probably solve, but it would be weeks or months of work, and it just isn't worth it.  
-> So while it has nearly perfect hardware to become a camera controller, it will get relegated to a lesser role for now.
-Hardware:
-1. 8 core arm64 processor
-2. 4gb ram
-3. sdcard + NVMe SSD
-4. built-in wifi
-5. CSI MIPI interface (camera high speed interface) - but no support for the Radxa 4k camera yet
-6. Built in 4k video decoder/encoder
-7. Small size and runs on 5volt 3amp
-8. Working serial console access - with caveats (doesn't have same chipset as other radxa boards, slower console)
-9. Dual 1GbE ethernet, and one supports PoE (power over ethernet)
+> The Cubie A5E was an early-upstream board that failed as a camera controller
+> in late 2025. That wall still stands for CSI on clean Armbian.
+>
+> As a **dual-GbE + Wi-Fi network appliance**, the hardware always made sense;
+> Armbian catch-up in 2026 makes that role realistic. Next step is a fresh
+> Armbian flash on the 512 GB EVO Plus and a dual-NIC verification pass, then
+> fold the host into `project-netpi` if it sticks.
 
-> So... in short, a cool board, but nearly useless for the primary functions I'd use it for.  So now, it probably will live on as one of these:
-1. Spectra controller, using the radxa messy image with modifications (especially to remove much of the extra junk services)
-2. Maybe a network routing device, using the two ethernet interfaces + wifi
-3. Possibly as a GPIO controller of some sort, though noting it has a weird gpio chipset
-
-> This wasn't meant to be a review of this board... but as I can't use it right now for it's primary function, well, that's what it's become.
+### Hardware reminder
+1. 8-core arm64 (A55)
+2. 4 GB RAM
+3. microSD + optional M.2 2230 NVMe (skipped for now)
+4. Built-in Wi-Fi (SDIO)
+5. CSI MIPI (poor clean-OS story)
+6. 4K VPU on paper
+7. Small, ~5 V / few watts
+8. Serial console (board-specific caveats)
+9. Dual 1GbE, one with PoE header support
