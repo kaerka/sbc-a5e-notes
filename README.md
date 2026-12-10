@@ -13,9 +13,20 @@ architectural tradeoffs — not marketing claims.
 
 ## TL;DR (Current)
 
-- **Intended role now:** dual-NIC **network appliance** (DNS / monitoring /
-  LAN services), not a camera or storage node. Candidate successor for
-  single-NIC `netpi-01` (Pi 4) under [project-netpi](https://github.com/kaerka/project-netpi).
+- **Near-term role (tonight / tomorrow):** dual-NIC **arm64 network appliance**
+  on Armbian — TelltaleDNS, Pi-hole, and friends via Docker under
+  [project-netpi](https://github.com/kaerka/project-netpi). Approachable because
+  GHCR arm64 images just work. Proves the dual-NIC story on this hardware after
+  a year of OS frustration.
+- **Longer-term dual-NIC target on the same tray:** **VisionFive 2** (4 GB,
+  dual GbE, dedicated M.2 NVMe) under [ArgusOS](https://github.com/kaerka/project-argus).
+  Better appliance hardware; RISC-V means packaging work (TelltaleDNS images are
+  amd64/arm64 today).
+- **Why Argus exists (context):** repeated A5E failures were **not** the silicon —
+  they were Radxa BSP fragility and incomplete third-party images. That pain is a
+  major reason ArgusOS was started (even though A5E was never an initial Argus
+  build target). Argus hardens boards that already have a maintainable path;
+  A5E still has to earn Armbian dual-NIC first.
 - **Radxa OS:** still a vendor BSP survival stack — use only if something
   critical is missing elsewhere.
 - **Armbian (2026):** the earlier “missing eth1 / PCIe / NVMe” picture is
@@ -26,19 +37,21 @@ architectural tradeoffs — not marketing claims.
   Camera work stays on Rock5 / NIO-class boards.
 - **Storage for this bring-up:** skip M.2 2230 NVMe (only one drive, in use
   elsewhere; replacements expensive). Boot/root on a **512 GB Samsung EVO Plus**
-  microSD. Consumer card, not High Endurance — keep writes lean (volatile
-  journald, zram, capped Docker logs); USB SSD later if the stack gets heavy.
-- **Yocto / ArgusOS:** not the first path. `meta-sunxi` has `sun55i.inc` and a
-  sibling machine (`orange-pi-4a`, T527). Mainline has
-  `sun55i-a527-cubie-a5e.dts` + U-Boot `radxa-a5e_defconfig`. Worth revisiting
-  after Armbian proves dual-NIC appliance duty — not for initial bring-up.
+  microSD (ex–Steam Deck game card; contents being copied off to
+  `neptune:/home/kaerka/backups/` before wipe). Consumer card, not High
+  Endurance — keep writes lean (volatile journald, zram, capped Docker logs);
+  USB SSD later if the stack gets heavy.
+- **Yocto on A5E:** optional later. `meta-sunxi` has `sun55i.inc` and sibling
+  machine `orange-pi-4a` (T527). Mainline has `sun55i-a527-cubie-a5e.dts` +
+  U-Boot `radxa-a5e_defconfig`. Do not block the Armbian appliance path on it.
 
 ### Historical TL;DR (2025-12 evaluation — superseded in places)
 
 At first evaluation, Armbian was clean but incomplete (no PCIe/NVMe, no CSI,
 secondary Ethernet missing / deferred). Radxa OS had NVMe + CSI via BSP but
 was fragile. That led to parking the board as “controller / maybe network.”
-Upstream and Armbian moved; the network path is now the active plan.
+Upstream and Armbian moved; the **near-term network path on A5E** plus
+**long-term Argus path on VF2** is the active plan.
 
 ---
 
@@ -63,12 +76,13 @@ Upstream and Armbian moved; the network path is now the active plan.
 
 | Item | Choice |
 |---|---|
+| Near-term host | Cubie **A5E** — Armbian minimal/server, arm64 Docker (fast path) |
+| Long-term host (same tray) | **VisionFive 2** — dual GbE + NVMe, ArgusOS hardened appliance |
 | Role | Dual-homed LAN DNS / visibility / future monitoring stack |
 | Related project | [project-netpi](https://github.com/kaerka/project-netpi) (Ansible + Docker; TelltaleDNS live on Pi 4) |
-| OS (first pass) | Current Armbian **minimal/server** for Cubie A5E — verify both NICs |
-| Storage | 512 GB Samsung EVO Plus microSD (ex-Steam Deck); no 2230 NVMe |
-| Later OS option | Yocto via meta-sunxi + A5E machine (clone path from Orange Pi 4A) |
-| Not doing | ArgusOS on A5E as first step; CSI camera role on this board |
+| Storage (A5E) | 512 GB Samsung EVO Plus microSD after Steam Deck offload backup; no 2230 NVMe |
+| Later A5E OS option | Yocto via meta-sunxi + A5E machine (clone path from Orange Pi 4A) |
+| Not doing now | ArgusOS-on-A5E as first step; CSI camera role on this board |
 
 ### Bring-up checklist (to fill in after flash)
 
@@ -286,13 +300,18 @@ Measured (desktop booted, Wi-Fi only, no Ethernet) — 2025-12:
 
 ## Final Verdict
 
-> The Cubie A5E was an early-upstream board that failed as a camera controller
-> in late 2025. That wall still stands for CSI on clean Armbian.
+> The Cubie A5E’s hardware is fine; the year of pain was **images**, not the
+> board. That frustration helped push ArgusOS into existence — even though
+> Argus’s first machines were NIO / Q6A / VF2, not sun55i.
 >
-> As a **dual-GbE + Wi-Fi network appliance**, the hardware always made sense;
-> Armbian catch-up in 2026 makes that role realistic. Next step is a fresh
-> Armbian flash on the 512 GB EVO Plus and a dual-NIC verification pass, then
-> fold the host into `project-netpi` if it sticks.
+> **Tonight’s path:** Armbian on A5E + microSD, arm64 Docker, dual-NIC check,
+> then `project-netpi` services (TelltaleDNS / Pi-hole).
+>
+> **Longer path on the same tray:** VisionFive 2 as the Argus-hardened dual-GbE
+> + NVMe appliance, once RISC-V packaging is acceptable.
+>
+> CSI-on-clean-Armbian remains a hard stop; don’t reopen the camera brief on
+> this board.
 
 ### Hardware reminder
 1. 8-core arm64 (A55)
