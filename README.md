@@ -89,8 +89,10 @@ Try Armbian 26.11.0 Minimal via Imager (Ubuntu; test Imager customizations)
 - [x] Radxa vendor image: dual eth nodes confirmed (`eth0`/`eth1`)
 - [x] Current Trixie Minimal (Nov 2026 rolling): SPL hang after DRAM
 - [x] Older Armbian: boots past DRAM on this 4 GB board
-- [ ] Armbian 26.11.0 Minimal (Ubuntu) via Imager + customization smoke-test
-- [ ] Manual older Armbian if needed
+- [x] Armbian 26.11.0 Minimal (Ubuntu) via Imager — **same SPL hang**
+      (`U-Boot SPL 2026.10-… Nov 16 2026` → `DRAM: 4096 MiB` → dead).
+      Shares the broken bootloader with the Nov rolling Trixie image.
+- [ ] Manual older Armbian if still attempting (must be **before** that Nov 16 SPL)
 - [ ] Both NICs with carrier on a clean Armbian
 - [ ] Docker CE + Compose; TelltaleDNS trial
 - [ ] Or: box A5E / start VF2 path
@@ -181,17 +183,21 @@ DRAM: 4096 MiB
   older recovery images must be downloaded and written with another tool
   (balenaEtcher, `dd`, Rufus, etc.)
 
-#### Next: Armbian 26.11.0 Minimal (Ubuntu)
+#### Armbian 26.11.0 Minimal (Ubuntu) — tried 2026-12-10, failed
 
-Trying this **despite preferring Debian**, because:
+Flashed via Armbian Imager (also to exercise Imager customization). Result:
+**identical hang** to rolling Trixie — same SPL identity string:
 
-1. It is what the Imager can flash from catalog right now for a slightly
-   different train than the broken Nov rolling Trixie SPL
-2. Allows testing Imager **customization** features in the same pass
+```text
+U-Boot SPL 2026.10_armbian-2026.10-S5508-P7b92-H5c9e-Veeee-Bd800-R448a (Nov 16 2026 - 18:31:09 +0000)
+DRAM: 4096 MiB
+```
 
-If 26.11.0 also hangs or lacks usable dual NIC → abandon Imager path and
-manual-flash an older Debian Trixie community image. Prefer Debian for the
-kept appliance if both boot.
+So 26.11.0 is not a separate boot chain; it ships the same broken Nov 16 SPL.
+**Imager catalog path is exhausted** for this board/SKU right now.
+
+Remaining option if not boxing yet: manually download + write an **older**
+Armbian Cubie A5E image whose SPL predates that build (Debian Trixie preferred).
 
 #### HDMI on Armbian/mainline
 
