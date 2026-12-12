@@ -7,7 +7,32 @@ vendor OS** and **Armbian**.
 These notes document **actual subsystem behavior**, limitations, and
 architectural tradeoffs — not marketing claims.
 
-**Last updated:** 2026-12-10 (evening bring-up)
+**Last updated:** 2026-12-11 (early netpi-02 addressing plan)
+
+---
+
+## What we actually learned (2025-12 → 2026-12-10)
+
+Not “never buy a board.” More precise:
+
+| Lesson | Evidence this week |
+|---|---|
+| **Board / card / PSU ≠ boot** | Same 4 GB A5E + same EVO + same 5 V 4 A supply: older SPL boots, Nov 16 `2026.10` SPL hangs after `DRAM: 4096 MiB`. Failure mode is **image packaging**, especially SPL/DRAM timing for this SKU. |
+| **“Newest Armbian” is unsafe on immature SoCs** | Imager catalog (rolling Trixie + 26.11.0 Ubuntu) shares one broken SPL. Community trunk.68 boots. Pin known-good bootloaders; do not treat “current” as recovery. |
+| **Hold U-Boot independently of the kernel** | Blind upgrades can reintroduce the DRAM hang. On trunk.68: `apt-mark hold linux-u-boot-radxa-cubie-a5e-edge`; upgrade `linux-image`/`linux-dtb` only. |
+| **Vendor image answers “does the silicon exist?”** | Radxa OS: both GbE PHYs present. Confirms copper is real. Does **not** make it an appliance OS (BSP noise, desktop pull-ins, sketchy packages). |
+| **Clean OS answers “can we live here?”** | Armbian/mainline: sane userspace, but **GMAC200 still probe-fails (-110)** a year later. Driver + DT enable landed; PHY power/timing (and possibly `PCK600` vs Wi‑Fi) still incomplete. |
+| **First-boot locale trap** | `Detected timezone: null` → answer **N** to location-based language. Answering Y can grind through entire locale sets (e.g. long `ar_*` `localedef` run). |
+| **Console** | Serial @ 115200 remains the recovery/SPL truth path. On **`6.18.67-current-sunxi64`**, **HDMI console also works** (confirmed 2026-12-11) — earlier “HDMI useless on Armbian” was true for 6.16/bring-up hangs, not for this current kernel. |
+
+### What this is *not*
+
+- **Not** proof that “all Radxa” or “all Allwinner” is doomed. This is a **young sun55i (A523/A527)** board with dual external GbE PHYs, combo PHY, and SDIO Wi‑Fi — a high enablement surface. Rockchip Radxa boards and mature sunxi boards are a different bet.
+- **Not** a reason to put Argus energy into owning A5E right now. The transferable Argus lesson: if dual-NIC appliance duty needs a **trustable** OS in days, pick a platform where mainline already treats both MACs as boring. Otherwise you inherit BSP or you become the BSP.
+
+### So was the rabbit hole worth it?
+
+**Partially.** We separated silicon-good from image-bad, locked a bootable Armbian pin (trunk.68), and narrowed eth1 to a known class of bugs (PHY ramp / soft-reboot / `PCK600`) instead of “Armbian has no eth1 at all.” That is progress. It is still a weak ROI if the goal is production DNS this month — netpi-01 already serves that; VF2 remains the cleaner dual-NIC + NVMe tray target.
 
 ---
 
@@ -16,30 +41,41 @@ architectural tradeoffs — not marketing claims.
 - **Hardware is fine. Images are the problem.** That year of pain is a major
   reason [ArgusOS](https://github.com/kaerka/project-argus) exists — even though
   A5E was never an initial Argus build target.
-- **Near-term goal:** dual-NIC arm64 network appliance for
-  [project-netpi](https://github.com/kaerka/project-netpi) (TelltaleDNS / Pi-hole
-  via Docker). Pi 4 (`netpi-01`) stays production DNS until A5E is proven.
+- **Near-term goal:** stand up **netpi-02** on this A5E under
+  [project-netpi](https://github.com/kaerka/project-netpi), still **untrusted**
+  until throughput + soak prove out. Pi 4 (`netpi-01` @ `.2`) stays production
+  primary DNS.
 - **Long-term dual-NIC target on the same tray:** **VisionFive 2** (4 GB, dual
   GbE, dedicated M.2 NVMe) under ArgusOS. Better appliance hardware; RISC-V
   packaging cost (TelltaleDNS GHCR images are amd64/arm64 today).
-- **2026-12-10 flash results:**
-  - Armbian **Debian 13 Trixie Minimal** (rolling, build ~Nov 2026, U-Boot SPL
-    `2026.10`): **hangs after** `DRAM: 4096 MiB`. No TF-A, no U-Boot proper.
-    HDMI irrelevant (mainline HDMI still basically useless; serial is the console).
-  - **Older Armbian** (2025-12 card / known-good SPL) **does boot** past DRAM on
-    this same 4 GB board → regression in newer SPL/DRAM packaging, not PSU.
+- **2026-12-10 flash / boot results:**
+  - Armbian **Debian 13 Trixie Minimal** (rolling ~Nov 2026) and **26.11.0
+    Ubuntu Minimal** (Imager): **hang after** `DRAM: 4096 MiB` — shared broken
+    `U-Boot SPL 2026.10` (Nov 16 2026).
+  - **Armbian community `26.2.0-trunk.68` Trixie Minimal** (manual `dd`,
+    edge `6.16.0-edge-sun55iw3`): **boots** to first-boot + SSH. Cyan/blue LED
+    during bring-up. Host: `kaerka@192.168.50.220` (wlan0), keys + nopasswd
+    sudo. First-boot tip: answer **N** to “Set user language based on your
+    location?” when timezone detects as `null`. (This session answered Y once
+    → long `localedef` through `ar_*` and friends; leave it or come back later.)
+  - **Dual NIC still incomplete on trunk.68:** only `end0`
+    (`dwmac-sun8i` / `4500000.ethernet`, renamed from `eth0`) exists; no
+    carrier until a cable is plugged. Second MAC
+    `sun55i-gmac200` @ `4510000.ethernet` **fails probe** with
+    `deferred probe timeout` / **errno -110**. AXP717 @ `i2c 0-0034` *does*
+    load; failure is PHY/probe timing, not “PMIC missing.” Same eth1 class
+    as 2025-12 / forum reports.
   - **Radxa vendor image** (Debian 11 + `5.15.147-*-aw2501`): both `eth0`/`eth1`
     present; Wi-Fi at `192.168.50.220`. Every year-ago “kludge” assessment
     **reconfirmed live** (see below).
-- **Next image attempts:**
-  1. Armbian Imager → **Armbian 26.11.0 Minimal (Ubuntu-based)** — only to also
-     exercise Imager customization features (Debian preferred; Ubuntu accepted
-     for this experiment). Imager **cannot** select historical releases or a
-     local custom ISO.
-  2. If that fails: **manually download** an older known-good / 1–2 month older
-     Armbian image from Armbian repos and write the card outside the Imager.
-  3. If that also fails: **A5E goes back in the box for another year**; pivot to
-     **VF2** for the dual-NIC appliance path.
+- **Status vs exit criteria:** clean Armbian boot = **yes**; both NICs = **yes**
+  on `6.18.67-current-sunxi64`. After relocate: **both copper @ 1000 Mb/s full
+  duplex** (`end0` `.201`, `end1` `.41`, same `192.168.50.0/24` DHCP for smoke
+  test; `wlan0` still `.220`). Wi‑Fi kept via rebuilt `aic8800-sdio` DKMS.
+- **Update path that worked:** do **not** reflash Imager/Nov images (bad SPL).
+  Keep trunk.68 userspace + **held** U-Boot; install
+  `linux-image/dtb/headers-current-sunxi64` only (family moved off stuck
+  `edge-sun55iw3` 6.16). Blind `apt full-upgrade` can still overwrite SPL.
 - **Power:** stick with **5 V 4 A non-PD USB-C** supply (toggle switch). Not the
   hang cause — SPL already printed `DRAM: 4096 MiB` on the bad image.
 - **Storage:** 512 GB Samsung EVO Plus (Steam Deck offload backed up to
@@ -65,22 +101,27 @@ enablement via BSP but was untrustworthy. Board parked as “maybe network.”
   - Onboard Wi-Fi 6 (AIC8800, **SDIO**, not PCIe)
 - **Camera:** MIPI CSI (4-lane on paper)
 - **Power:** USB-C 5 V (no PD)
-- **Console:** UART0 serial @ **115200 8N1** (required; do not rely on HDMI)
+- **Console:** UART0 serial @ **115200 8N1** (always available). HDMI console
+  works on `6.18.67-current-sunxi64`; still prefer serial for early boot /
+  SPL failures.
 
 ---
 
 ## Current decision tree (2026-12-10)
 
 ```text
-Try Armbian 26.11.0 Minimal via Imager (Ubuntu; test Imager customizations)
+Imager catalog (Nov rolling Trixie + 26.11.0 Ubuntu) → SPL hang after DRAM
         │
-        ├─ boots + dual NIC OK → keep, fold into project-netpi
-        │
-        └─ SPL hang / no eth1 → manual older Armbian .img (Debian Trixie preferred)
+        └─ Manual Armbian 26.2.0-trunk.68 Trixie Minimal
                 │
-                ├─ works → freeze on that build; avoid broken rolling SPL
+                ├─ boots + SSH (wlan0 .220) ✓
+                │     ├─ U-Boot package held
+                │     ├─ DT overlay: cldo4 regulator-enable-ramp-delay (pending reboot)
+                │     └─ eth1 / gmac200 still -110 on this cold boot
                 │
-                └─ fails → box A5E for ~1 year; move dual-NIC work to VF2 + Argus
+                └─ kernel/dtb bump to linux-*-current-sunxi64 6.18.67
+                      (U-Boot held; aic8800 DKMS rebuilt)
+                        → end0 + end1 + wlan0 ✓ (2026-12-11)
 ```
 
 ### Bring-up checklist
@@ -92,10 +133,44 @@ Try Armbian 26.11.0 Minimal via Imager (Ubuntu; test Imager customizations)
 - [x] Armbian 26.11.0 Minimal (Ubuntu) via Imager — **same SPL hang**
       (`U-Boot SPL 2026.10-… Nov 16 2026` → `DRAM: 4096 MiB` → dead).
       Shares the broken bootloader with the Nov rolling Trixie image.
-- [ ] Manual older Armbian if still attempting (must be **before** that Nov 16 SPL)
-- [ ] Both NICs with carrier on a clean Armbian
-- [ ] Docker CE + Compose; TelltaleDNS trial
-- [ ] Or: box A5E / start VF2 path
+- [x] Manual **26.2.0-trunk.68** Trixie Minimal — boots; SSH
+      `kaerka@192.168.50.220` (keys + nopasswd sudo)
+- [x] Hold `linux-u-boot-radxa-cubie-a5e-edge`; install
+      `sun55i-a527-gmac200-phy-ramp.dtbo` (`overlays=gmac200-phy-ramp`)
+- [x] First warm reboot: overlay **failed to load**
+      (`/dtb/overlay/…` vs file in `/dtb/allwinner/overlay/`; also wrong
+      `fdtfile=…radxa-a5e.dtb`)
+- [x] Fixed: `fdtfile=sun55i-a527-cubie-a5e.dtb`; overlay also in
+      `/boot/dtb/overlay/` + `user_overlays`; **patched**
+      `regulator-enable-ramp-delay=<150000>` into base cubie DTB
+      (backup `.bak-trunk68`)
+- [x] Second warm reboot: ramp prop **live**; gmac200 still -110 on 6.16
+- [x] Install `linux-{image,dtb,headers}-current-sunxi64` **6.18.67** with
+      both `linux-u-boot-radxa-cubie-a5e-{edge,current}` **held**; FAT `/boot`
+      backup at `~/boot-backup-6.16.0-edge-sun55iw3`
+- [x] Rebuild `aic8800-sdio` DKMS for 6.18.67 (Wi‑Fi kept)
+- [x] Soft reboot → `end0` + `end1` + `wlan0`; gmac200 binds MAE0621A PHY
+- [x] HDMI console works on this 6.18 current kernel (serial still fine)
+- [x] Clean reboot with overlays removed from `armbianEnv.txt`
+- [x] Golden image (online): `~/backups/a5e-golden-2026-12-11-6.18-dual-nic/`
+      (pre-partition 4 MiB SPL/U-Boot + bootfs + rootfs tar + sfdisk)
+- [x] Skip offline full-card `dd` (empty-space tax; golden is enough)
+- [x] Relocate board for dual copper (neptune UART ended). Access: SSH on
+      wlan0 `.220` / copper IPs; HDMI if needed.
+- [x] `end0` + `end1` carrier @ **1 GbE full duplex**; DHCP on LAN
+      (`end0` `192.168.50.201`, `end1` `192.168.50.41` — both on same /24 for
+      bring-up; one on wifi-router 4-port switch, one on 24p switch).
+- [x] Static IPs via netplan: `end0` `.3` (+ GW metric 100), `end1` `.4` (no GW);
+      wlan0 `.220` rescue DHCP metric 600
+- [x] Ansible `project-netpi` → netpi-02: hostname, Docker, **iperf3**,
+      TelltaleDNS bound to `192.168.50.3:53` (UI `:8053`)
+- [x] TelltaleDNS **cluster `home`**: netpi-01 primary, netpi-02 eligible
+      replica; both up / config v2 in sync (~6 ms RTT); failover manual
+- [ ] Throughput: per-port iperf3 vs LAN peers; optional cross-NIC / mercury 10Gb
+      (mercury↔router only, not via 24p switch)
+- [ ] Point DHCP at `.2` + `.3` as DNS; optional failover drill in UI
+- [ ] Technitium auth on `.4`
+- [ ] Optional later: drop old `edge-sun55iw3` packages once stable
 
 ---
 
@@ -196,12 +271,53 @@ DRAM: 4096 MiB
 So 26.11.0 is not a separate boot chain; it ships the same broken Nov 16 SPL.
 **Imager catalog path is exhausted** for this board/SKU right now.
 
-Remaining option if not boxing yet: manually download + write an **older**
-Armbian Cubie A5E image whose SPL predates that build (Debian Trixie preferred).
+#### Armbian 26.2.0-trunk.68 Trixie Minimal — boots (2026-12-10 night)
+
+Manual write (`dd` of community `…_minimal.img.xz`). Identity on-box:
+
+- `VERSION=26.2.0-trunk.68` / Debian 13 Trixie
+- Kernel `6.16.0-edge-sun55iw3` (`BOARD=radxa-cubie-a5e`, `fdtfile=sun55i-a527-radxa-a5e.dtb`)
+- SSH: `kaerka@192.168.50.220` over **wlan0** (DHCP)
+- First-boot: when `Detected timezone: null`, prefer **N** on location-based
+  language. This run hit **Y** once → multi-minute `localedef` through large
+  locale sets (`ar_*`, …). Harmless but slow; fine to leave overnight/dinner.
+
+Networking on this build:
+
+| Port | Kernel node | Status |
+|---|---|---|
+| GMAC0 | `4500000.ethernet` → `end0` (`dwmac-sun8i`, RGMII-ID, Generic PHY) | Interface present; **no link** until cable |
+| GMAC200 | `4510000.ethernet` (`sun55i-gmac200`, DT `okay`) | **Probe fail -110** after deferred timeout; supplier wait includes `i2c:0-0034` |
+| Wi-Fi | AIC8800 SDIO → `wlan0` | Up at `.220` |
+
+So trunk.68 clears the SPL/DRAM hang but **does not** clear the historical
+Armbian eth1 gap. Vendor image still the only one that enumerated both copper
+ports on this board.
+
+##### Incorporating “last year” fixes without a new image
+
+The year of work **is** largely already in trunk.68’s kernel (GMAC200 driver +
+DT enable + PHY reset on PJ16). What’s still wrong matches
+[Armbian forum topic 55353](https://forum.armbian.com/topic/55353-radxa-cubie-a5e-second-ethernet-port-not-work-after-update/):
+same `gmac200` **-110** on cold boot.
+
+Concrete gaps / levers on this running board:
+
+| Lever | Notes |
+|---|---|
+| **Missing DT prop** | Mainline / `current-sunxi64` 6.18 DTB already include `regulator-enable-ramp-delay` on `cldo4`. Temporary trunk.68 overlay/`user_overlays` were for 6.16 only; removed from `armbianEnv.txt` after the 6.18 bump (redundant). `*-fixup.scr` missing is normal when Armbian ships no fixup for that prefix. |
+| **Soft reboot + ramp on 6.16** | Insufficient alone (`gmac200` still -110). |
+| **`CONFIG_SUN55I_PCK600`** | Enabled in `current-sunxi64` 6.18.67; dual NIC works **and** Wi‑Fi still up with DKMS `aic8800-sdio` (forum “PCK600 kills Wi‑Fi” not reproduced here). |
+| **Kernel/DTB apt only** | **Done:** `linux-{image,dtb,headers}-current-sunxi64` 26.11.0-trunk.163 / **6.18.67**. `edge-sun55iw3` is stuck at 6.16 in apt — wrong package family now. Keep **both** `linux-u-boot-radxa-cubie-a5e-{edge,current}` held. |
+| **Rollback** | Restore `~/boot-backup-6.16.0-edge-sun55iw3/{Image,uInitrd,dtb}` onto FAT `/boot` if needed. |
+| **Full reflash** | Avoid unless SPL is known-good on this 4 GB SKU. |
 
 #### HDMI on Armbian/mainline
 
-Treat as **unsupported / not useful** for bring-up. Serial only.
+- **6.16 / SPL-hang era:** not useful for bring-up (hangs before a framebuffer;
+  unplugging HDMI changed nothing on the bad Nov SPL).
+- **`6.18.67-current-sunxi64` (2026-12-11):** **HDMI console works** live on
+  this board. Serial remains the fallback if Wi‑Fi/SSH or graphics misbehaves.
 
 #### Combo PHY note
 
@@ -228,10 +344,12 @@ present but unused.
 
 ## Yocto / meta-sunxi / Argus
 
-- Mainline: `sun55i-a527-cubie-a5e.dts`, U-Boot `radxa-a5e_defconfig`
+- Mainline: `sun55i-a527-cubie-a5e.dts` (includes `regulator-enable-ramp-delay`
+  on `cldo4`), U-Boot `radxa-a5e_defconfig`
 - [meta-sunxi](https://github.com/linux-sunxi/meta-sunxi): `sun55i.inc`, sibling
   machine `orange-pi-4a` (T527)
-- **Do not** start Argus-on-A5E while Armbian still can’t stay booted
+- Armbian **can** stay booted now (trunk.68). That alone does **not** justify
+  Argus-on-A5E: dual GbE still not boring on clean kernels.
 - If A5E is boxed again: put Argus dual-NIC energy into **VisionFive 2**
 
 ---
@@ -265,12 +383,13 @@ Current bring-up PSU: **5 V 4 A non-PD** with rocker switch (preferred).
 ## Practical Conclusions
 
 ### Keep using A5E if
-- An Armbian build boots this 4 GB board **and** exposes both NICs
-- Then: Ansible/`project-netpi`, Docker, lean SD writes
+- Armbian boots this 4 GB board **and** exposes both NICs — **met** on
+  `6.18.67-current-sunxi64` with held U-Boot from trunk.68
+- Next: copper carrier test, then Ansible/`project-netpi`, Docker, lean SD writes
 
 ### Box A5E again if
-- 26.11.0 Imager image fails **and** a manually written older image also fails
-  (or boots without usable dual NIC)
+- Copper/link or long-term package churn re-breaks dual NIC / Wi‑Fi after the
+  `current-sunxi64` move, and fixing it costs more than VF2 bring-up
 
 ### Then do instead
 - **VisionFive 2** on the same tray: dual GbE + NVMe + ArgusOS long-term
@@ -281,13 +400,52 @@ Current bring-up PSU: **5 V 4 A non-PD** with rocker switch (preferred).
 ## Final Verdict
 
 > Silicon: good (dual GbE, Wi-Fi, low power, 4 GB).  
-> Radxa OS: still a noisy BSP desktop that even overrides multi-user via
-> `hdmi-toggle-once` → sddm.  
-> Armbian: right direction, but **newest rolling SPL can brick-boot 4 GB SKUs**
-> at `DRAM: 4096 MiB`. Pin a known-good build or walk away.
+> Radxa OS: still a noisy BSP desktop — hardware existence proof only.  
+> Armbian path that works on this 4 GB SKU: **trunk.68 userspace + held U-Boot
+> + `linux-*-current-sunxi64` 6.18.67**. Imager/Nov SPL still hangs; stock
+> trunk.68 `edge-sun55iw3` 6.16 still lacks working eth1. After the bump:
+> **`end0` + `end1` + `wlan0`**, and **HDMI console** too.
 >
-> **Exit criteria for this week:** one clean Armbian boot with both NICs, or
-> the board goes back in the box and VF2 becomes the dual-NIC project.
+> Significant learning is **not** “avoid every Radxa/Allwinner chipset.” It is:
+> pin bootloaders separately from kernels; the apt family name can move
+> (`sun55iw3` → `sunxi64`); DKMS Wi‑Fi must be rebuilt across that jump.
+>
+> **Copper gate cleared (2026-12-11):** both ports 1 GbE full duplex.
+> Early plan: **netpi-02** with static `.3` / `.4` (Telltale secondary +
+> Technitium auth). Trust and iperf still outstanding before anything
+> production-adjacent.
+
+---
+
+## Early addressing plan — netpi-02 (A5E)
+
+Hostname intent: **`netpi-02`**. Both copper ports stay on the **internal**
+`192.168.50.0/24` LAN for now (larger dual-homed / edge plans later). Board is
+not trusted yet; throughput per port and between ports not measured.
+
+| Address | Host / IF role | Services (intent) |
+|---|---|---|
+| `192.168.50.2` | **netpi-01** (Pi 4) — existing | TelltaleDNS cluster **`home` primary** |
+| `192.168.50.3` | **netpi-02** `end0` | TelltaleDNS cluster **`home` replica** (eligible); iperf3; **default GW** |
+| `192.168.50.4` | **netpi-02** `end1` | [Technitium](https://technitium.com/dns/) authoritative for `homelab.kaerka.com`; DHCP **future**; iperf3 |
+| `192.168.50.220` | netpi-02 `wlan0` | Rescue SSH (DHCP); secondary default metric 600 |
+
+Notes:
+
+- **Applied (netplan → networkd, 2026-12-11):** statics as above. One useful
+  default via `end0` metric 100; wlan0 still has a DHCP default at 600 (loses
+  to copper). Optional cleanup: `dhcp4-overrides: { use-routes: false }` on
+  wlan0 if you want zero Wi‑Fi default route.
+- Stack is **netplan**, not NetworkManager (`nmtui` N/A unless NM is installed).
+  Armbian catch-all `10-dhcp-all-interfaces.yaml` (`match: e*`) must stay
+  disabled/narrowed so it doesn’t re-DHCP the copper ports.
+- Same L2 for both IPs is intentional for this phase: two service endpoints,
+  not a router.
+- Telltale cluster (2026-12-11): shared config from primary; per-node DNS
+  listeners stay `.2:53` / `.3:53`. Cluster mTLS on `:8443`. Technitium on
+  `.4` still separate later — don’t collide with those binds.
+- iperf3 on both addresses supports proving each NIC and path (LAN peers now;
+  mercury’s 10Gb NIC only via the router uplink, not the local 24p switch).
 
 ### Hardware reminder
 1. 8-core arm64 (A55)
@@ -297,5 +455,5 @@ Current bring-up PSU: **5 V 4 A non-PD** with rocker switch (preferred).
 5. CSI MIPI (poor clean-OS story)
 6. 4K VPU on paper
 7. Small, ~5 V / few watts
-8. Serial console (required)
+8. Serial console (required for recovery); HDMI OK on 6.18 current
 9. Dual 1GbE, one with PoE header support
