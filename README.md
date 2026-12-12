@@ -7,7 +7,7 @@ vendor OS** and **Armbian**.
 These notes document **actual subsystem behavior**, limitations, and
 architectural tradeoffs — not marketing claims.
 
-**Last updated:** 2026-12-11 (early netpi-02 addressing plan)
+**Last updated:** 2026-12-11 (iperf3 matrix + wlan0 route fix)
 
 ---
 
@@ -42,9 +42,9 @@ Not “never buy a board.” More precise:
   reason [ArgusOS](https://github.com/kaerka/project-argus) exists — even though
   A5E was never an initial Argus build target.
 - **Near-term goal:** stand up **netpi-02** on this A5E under
-  [project-netpi](https://github.com/kaerka/project-netpi), still **untrusted**
-  until throughput + soak prove out. Pi 4 (`netpi-01` @ `.2`) stays production
-  primary DNS.
+  [project-netpi](https://github.com/kaerka/project-netpi). Throughput gate
+  cleared; soak + DHCP dual-DNS still open. Pi 4 (`netpi-01` @ `.2`) stays
+  production primary DNS.
 - **Long-term dual-NIC target on the same tray:** **VisionFive 2** (4 GB, dual
   GbE, dedicated M.2 NVMe) under ArgusOS. Better appliance hardware; RISC-V
   packaging cost (TelltaleDNS GHCR images are amd64/arm64 today).
@@ -166,8 +166,8 @@ Imager catalog (Nov rolling Trixie + 26.11.0 Ubuntu) → SPL hang after DRAM
       TelltaleDNS bound to `192.168.50.3:53` (UI `:8053`)
 - [x] TelltaleDNS **cluster `home`**: netpi-01 primary, netpi-02 eligible
       replica; both up / config v2 in sync (~6 ms RTT); failover manual
-- [ ] Throughput: per-port iperf3 vs LAN peers; optional cross-NIC / mercury 10Gb
-      (mercury↔router only, not via 24p switch)
+- [x] Throughput: per-port iperf3 matrix (mercury 10G + netpi-01 ↔ both
+      A5E ports). See [Throughput (iperf3)](#throughput-iperf3-2026-12-11).
 - [ ] Point DHCP at `.2` + `.3` as DNS; optional failover drill in UI
 - [ ] Technitium auth on `.4`
 - [ ] Optional later: drop old `edge-sun55iw3` packages once stable
@@ -411,17 +411,17 @@ Current bring-up PSU: **5 V 4 A non-PD** with rocker switch (preferred).
 > (`sun55iw3` → `sunxi64`); DKMS Wi‑Fi must be rebuilt across that jump.
 >
 > **Copper gate cleared (2026-12-11):** both ports 1 GbE full duplex.
-> Early plan: **netpi-02** with static `.3` / `.4` (Telltale secondary +
-> Technitium auth). Trust and iperf still outstanding before anything
-> production-adjacent.
+> **iperf cleared:** both ports ~wire-rate as 1G endpoints (see below).
+> Remaining before production-adjacent DNS: soak + point DHCP at `.2`+`.3`;
+> Technitium on `.4` still later.
 
 ---
 
 ## Early addressing plan — netpi-02 (A5E)
 
 Hostname intent: **`netpi-02`**. Both copper ports stay on the **internal**
-`192.168.50.0/24` LAN for now (larger dual-homed / edge plans later). Board is
-not trusted yet; throughput per port and between ports not measured.
+`192.168.50.0/24` LAN for now (larger dual-homed / edge plans later).
+Throughput per port is measured (below); soak / DHCP dual-DNS still open.
 
 | Address | Host / IF role | Services (intent) |
 |---|---|---|
@@ -433,9 +433,11 @@ not trusted yet; throughput per port and between ports not measured.
 Notes:
 
 - **Applied (netplan → networkd, 2026-12-11):** statics as above. One useful
-  default via `end0` metric 100; wlan0 still has a DHCP default at 600 (loses
-  to copper). Optional cleanup: `dhcp4-overrides: { use-routes: false }` on
-  wlan0 if you want zero Wi‑Fi default route.
+  default via `end0` metric 100. **wlan0:** keep address for rescue SSH, but
+  **do not install DHCP routes** (`UseRoutes=false` / `RoutesToDNS=false` via
+  networkd drop-in). A DHCP `/32` host route to netpi-01 (`.2`) via `wlan0`
+  was sending A5E→Pi iperf reverse over Wi‑Fi (~0.12 Gbit/s). After the fix,
+  that path is copper again (~0.90 Gbit/s).
 - Stack is **netplan**, not NetworkManager (`nmtui` N/A unless NM is installed).
   Armbian catch-all `10-dhcp-all-interfaces.yaml` (`match: e*`) must stay
   disabled/narrowed so it doesn’t re-DHCP the copper ports.
@@ -444,8 +446,24 @@ Notes:
 - Telltale cluster (2026-12-11): shared config from primary; per-node DNS
   listeners stay `.2:53` / `.3:53`. Cluster mTLS on `:8443`. Technitium on
   `.4` still separate later — don’t collide with those binds.
-- iperf3 on both addresses supports proving each NIC and path (LAN peers now;
-  mercury’s 10Gb NIC only via the router uplink, not the local 24p switch).
+### Throughput (iperf3, 2026-12-11)
+
+Matrix runner: `project-netpi/scripts/iperf/` →
+`results/20261211T144231Z/` (+ `diag-20261211T145657Z/` after the wlan0
+route fix). TCP, 30 s. Mercury is `192.168.50.10` @ 10G via the router
+(not the local 24p switch).
+
+| Path | Forward | Reverse | Notes |
+|---|---:|---:|---|
+| mercury → A5E `.3` (`end0`) | **0.94** | 0.88–0.89 | P1 and P4 same ceiling |
+| mercury → A5E `.4` (`end1`) | **0.94** | 0.89 | Matches end0 |
+| mercury → Pi `.2` | **0.94** | **0.94** | Symmetric baseline |
+| Pi `.2` → A5E `.3` / `.4` | **0.94** | **~0.12 → ~0.90** | Reverse was Wi‑Fi host-route; fixed |
+
+Gbit/s rounded from `summary.tsv` / diag JSON. Both A5E copper ports are
+fine 1G endpoints; no need for more iperf before DHCP dual-DNS / soak unless
+something regresses after a reboot (re-check `ip route get 192.168.50.2`
+stays on `end0`, not `wlan0`).
 
 ### Hardware reminder
 1. 8-core arm64 (A55)
