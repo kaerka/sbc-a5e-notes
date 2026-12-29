@@ -443,7 +443,7 @@ Q8B results, commands and safety review:
 [q8b-notes](https://github.com/kaerka/q8b-notes/blob/main/docs/05-llm-inference.md).
 
 - [x] Run `verify_hardware.sh` while logging clocks
-- [ ] File the upstream receipt
+- [x] File the upstream receipt: [oktin-labs/oktin#97](https://github.com/oktin-labs/oktin/issues/97)
 - [ ] Repeat after adding a heatsink
 
 ---
