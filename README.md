@@ -7,7 +7,7 @@ vendor OS** and **Armbian**.
 These notes document **actual subsystem behavior**, limitations, and
 architectural tradeoffs — not marketing claims.
 
-**Last updated:** 2026-12-11 (iperf3 matrix + wlan0 route fix)
+**Last updated:** 2026-12-29 (local LLM test + thermal limits)
 
 ---
 
@@ -377,6 +377,62 @@ present but unused.
 - Idle ≈ **2.91 W**
 
 Current bring-up PSU: **5 V 4 A non-PD** with rocker switch (preferred).
+
+---
+
+## Thermals (2026-12-29)
+
+No heatsink or fan. **TODO: add one.**
+
+| State | Hottest sensor |
+|---|---:|
+| Idle, a few minutes after load | ~50.5 °C |
+| SmolLM2-135M benchmark | 89.9 °C |
+| Qwen2.5-1.5B benchmark (~1 min of inference) | **95.3 °C** |
+
+CPU trip points on this kernel: `passive` at 70, 90, 95 and 100 °C, `critical`
+(shutdown) at 110 °C. The passive points are where the kernel can start slowing
+the CPU, so sustained all-core work probably throttles. Clock speeds have not
+been logged under load yet to confirm it.
+
+Avoid long all-core jobs on this board until it has cooling.
+
+---
+
+## Local LLM test (Oktin, 2026-12-29)
+
+[Oktin](https://github.com/oktin-labs/oktin) v0.1.4.1, prebuilt
+`oktin-linux-aarch64-musl`, CPU only, q4, 3 runs each at `nice -n 10`, with
+TelltaleDNS and Technitium still running. The author wanted results from
+boards with 8 GB or less, and had no ARM hardware to test on.
+
+| | SmolLM2-135M | Qwen2.5-1.5B |
+|---|---:|---:|
+| Median decode | 26.98 tok/s | 4.09 tok/s |
+| Avg time to first token | 0.71 s | 4.42 s |
+| Peak RSS | 90 MB | 891 MB |
+| Load from microSD | 3.9 s | 87 s |
+| Q8B decode, for comparison | 156.95 tok/s | 24.39 tok/s |
+
+These may be low because of the heat (see above). Memory is not the limit: a
+1.5B model fits easily next to the DNS services, but about 4 tok/s is slow for
+chat.
+
+**Findings for upstream (not reported yet):**
+
+- The small-board RAM reserve works: 3483 MB available minus a 977 MB reserve
+  gave the expected 2506 MB budget.
+- The low-memory load check only uses its 512 MB floor at 4096 MB total or
+  more. This 4 GB board reports 3909 MB, so it gets the 256 MB floor.
+- The 87 s load is close to the default 120 s startup timeout. For slow
+  cards: `export OKTIN_DAEMON_START_TIMEOUT_SECS=600`.
+- The bandwidth probe reported 0.52 GB/s; 4.09 tok/s implies about 3.5 GB/s.
+
+Q8B results, commands and safety review:
+[q8b-notes](https://github.com/kaerka/q8b-notes/blob/main/docs/05-llm-inference.md).
+
+- [ ] Run `verify_hardware.sh` while logging clocks, then file the upstream receipt
+- [ ] Repeat after adding a heatsink
 
 ---
 
