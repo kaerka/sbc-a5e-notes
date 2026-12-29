@@ -388,12 +388,23 @@ No heatsink or fan. **TODO: add one.**
 |---|---:|
 | Idle, a few minutes after load | ~50.5 °C |
 | SmolLM2-135M benchmark | 89.9 °C |
-| Qwen2.5-1.5B benchmark (~1 min of inference) | **95.3 °C** |
+| Qwen2.5-1.5B benchmark (~1 min of inference) | **95.3 °C**, 96 °C on a repeat |
 
 CPU trip points on this kernel: `passive` at 70, 90, 95 and 100 °C, `critical`
 (shutdown) at 110 °C. The passive points are where the kernel can start slowing
-the CPU, so sustained all-core work probably throttles. Clock speeds have not
-been logged under load yet to confirm it.
+the CPU.
+
+Clocks were logged every 2 s during the repeat 1.5B run:
+
+| During inference | Samples | Slower cluster (max 1416 MHz) | Faster cluster (max 1800 MHz) |
+|---|---:|---:|---:|
+| Below 90 °C | 10 | 1327 MHz avg | 1675 MHz avg |
+| 90 °C and up | 19 | 1211 MHz avg | 1352 MHz avg |
+
+It went from 64 °C to 91 °C in about 14 seconds. The faster cluster averaged
+about 19% lower once hot, and fell to 1008 MHz late in the run. That is strong
+evidence of thermal throttling. Clocks also vary with the governor, so a rerun
+with a heatsink is still needed to show how much speed it costs.
 
 Avoid long all-core jobs on this board until it has cooling.
 
@@ -406,32 +417,33 @@ Avoid long all-core jobs on this board until it has cooling.
 TelltaleDNS and Technitium still running. The author wanted results from
 boards with 8 GB or less, and had no ARM hardware to test on.
 
-| | SmolLM2-135M | Qwen2.5-1.5B |
-|---|---:|---:|
-| Median decode | 26.98 tok/s | 4.09 tok/s |
-| Avg time to first token | 0.71 s | 4.42 s |
-| Peak RSS | 90 MB | 891 MB |
-| Load from microSD | 3.9 s | 87 s |
-| Q8B decode, for comparison | 156.95 tok/s | 24.39 tok/s |
+| | SmolLM2-135M | Qwen2.5-1.5B | Qwen2.5-1.5B (receipt run) |
+|---|---:|---:|---:|
+| Median decode | 26.98 tok/s | 4.09 tok/s | 4.04 tok/s |
+| Avg time to first token | 0.71 s | 4.42 s | 4.71 s |
+| Peak RSS | 90 MB | 891 MB | 840 MB |
+| Load from microSD | 3.9 s | 87 s | **112 s** |
+| Q8B decode, for comparison | 156.95 tok/s | 24.39 tok/s | 24.39 tok/s |
 
-These may be low because of the heat (see above). Memory is not the limit: a
+These are probably low because of the heat (see above). Memory is not the limit: a
 1.5B model fits easily next to the DNS services, but about 4 tok/s is slow for
 chat.
 
-**Findings for upstream (not reported yet):**
+**Findings for upstream:**
 
 - The small-board RAM reserve works: 3483 MB available minus a 977 MB reserve
-  gave the expected 2506 MB budget.
+  gave the expected 2506 MB budget (receipt run: 3470 gave 2493).
 - The low-memory load check only uses its 512 MB floor at 4096 MB total or
   more. This 4 GB board reports 3909 MB, so it gets the 256 MB floor.
-- The 87 s load is close to the default 120 s startup timeout. For slow
-  cards: `export OKTIN_DAEMON_START_TIMEOUT_SECS=600`.
-- The bandwidth probe reported 0.52 GB/s; 4.09 tok/s implies about 3.5 GB/s.
+- The 1.5B model took 87 s and then 112 s to load. The default startup timeout
+  is 120 s, so it only just fits. For slow cards: `export OKTIN_DAEMON_START_TIMEOUT_SECS=600`.
+- The bandwidth probe reported 0.52 and 0.66 GB/s; 4.09 tok/s implies about 3.5 GB/s.
 
 Q8B results, commands and safety review:
 [q8b-notes](https://github.com/kaerka/q8b-notes/blob/main/docs/05-llm-inference.md).
 
-- [ ] Run `verify_hardware.sh` while logging clocks, then file the upstream receipt
+- [x] Run `verify_hardware.sh` while logging clocks
+- [ ] File the upstream receipt
 - [ ] Repeat after adding a heatsink
 
 ---
